@@ -11,6 +11,7 @@ import (
 
 	"github.com/chandankrr/go-wallet/internal/platform/apperr"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // SettlementAccount names the system account that funds deposits: the money
@@ -18,30 +19,36 @@ import (
 const SettlementAccount = "settlement"
 
 // MaxAmount caps a single deposit or transfer, in minor units: a million
-// dollars, or a million euros. It catches typos, and keep sums far from
+// dollars, or a million euros. It catches typos, and keeps sums far from
 // overflowing.
 const MaxAmount = 100_000_000
 
 // ErrWalletNotFound is returned when there's no wallet with the given ID.
 var ErrWalletNotFound = fmt.Errorf("wallet %w", apperr.ErrNotFound)
 
-// Money is an amount in minor units of a currency, like cents for USD, paisa for INR.
-// It's an integer, never a float, and it never travels without its currency.
+// Money is an amount in minor units of a currency, like cents for USD. It's
+// an integer, never a float, and it never travels without its currency.
 type Money struct {
 	Amount   int64  `json:"amount"`
 	Currency string `json:"currency"`
 }
 
 // Service is the wallet's business logic. It validates input, enforces the
-// rules, and uses the Store to persist the results. It knowns nothing about
+// rules, and uses the Store to persist the results. It knows nothing about
 // HTTP, so every way into the service gets the same rules.
 type Service struct {
 	store *Store
 }
 
-// NewService returns a Service that keep its data in store.
-func NewService(s *Store) *Service {
-	return &Service{store: s}
+// NewService returns a Service that keeps its data in store.
+func NewService(store *Store) *Service {
+	return &Service{store: store}
+}
+
+// WithTx returns a Service that does all its work inside tx, the caller's
+// database transaction. See Store.WithTx.
+func (s *Service) WithTx(tx pgx.Tx) *Service {
+	return &Service{store: s.store.WithTx(tx)}
 }
 
 // currencyCode matches the shape of an ISO 4217 code, like USD or EUR.
@@ -52,8 +59,8 @@ var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
 func (s *Service) CreateWallet(ctx context.Context, ownerID, currency string) (Account, error) {
 	var v apperr.ValidationError
 	owner, err := uuid.Parse(ownerID)
-	if err != nil {
-		v.Add("owner_id", "must be an UUID")
+	if err != nil || owner == uuid.Nil {
+		v.Add("owner_id", "must be a UUID")
 	}
 	if !currencyCode.MatchString(currency) {
 		v.Add("currency", "must be a three-letter ISO 4217 code, like USD")
@@ -89,7 +96,7 @@ func (s *Service) CreateWallet(ctx context.Context, ownerID, currency string) (A
 func (s *Service) Wallet(ctx context.Context, id uuid.UUID) (Account, error) {
 	acc, err := s.store.Account(ctx, id)
 	if errors.Is(err, ErrAccountNotFound) || (err == nil && acc.Kind != KindWallet) {
-		// System accounts are ours: to a client, they don't exists.
+		// System accounts are ours: to a client, they don't exist.
 		return Account{}, ErrWalletNotFound
 	}
 	return acc, err
@@ -157,7 +164,7 @@ type Transfer struct {
 	CreatedAt     time.Time
 }
 
-// Transfer move money between two wallets in the same currency, as one
+// Transfer moves money between two wallets in the same currency, as one
 // balanced transaction: a debit to the sender, a credit to the receiver.
 func (s *Service) Transfer(ctx context.Context, fromID, toID string, amount Money) (Transfer, error) {
 	var v apperr.ValidationError
@@ -171,7 +178,7 @@ func (s *Service) Transfer(ctx context.Context, fromID, toID string, amount Mone
 		return Transfer{}, err
 	}
 
-	// Compare the wallets only when both exists
+	// Compare the wallets only when both exist.
 	if from.ID != uuid.Nil && to.ID != uuid.Nil {
 		switch {
 		case from.ID == to.ID:
@@ -179,7 +186,7 @@ func (s *Service) Transfer(ctx context.Context, fromID, toID string, amount Mone
 		case to.Currency != from.Currency:
 			v.Add("to", "must be a "+from.Currency+" wallet, like from")
 		case amount.Currency != from.Currency:
-			v.Add("currency", "must match the wallet's currency "+from.Currency)
+			v.Add("currency", "must match the wallets' currency, "+from.Currency)
 		}
 	}
 	if err := v.Err(); err != nil {
@@ -229,6 +236,8 @@ type EntryPage struct {
 	NextCursor string
 }
 
+// Entries returns a page of a wallet's entries. An empty cursor starts at the
+// newest entry.
 func (s *Service) Entries(ctx context.Context, walletID uuid.UUID, cursor string, limit int) (EntryPage, error) {
 	var v apperr.ValidationError
 	if limit < 1 || limit > MaxPageSize {
@@ -270,7 +279,7 @@ func decodeCursor(cursor string) (int64, error) {
 	if cursor == "" {
 		return 0, nil // the first page
 	}
-	b, err := base64.RawStdEncoding.DecodeString(cursor)
+	b, err := base64.RawURLEncoding.DecodeString(cursor)
 	if err != nil {
 		return 0, err
 	}

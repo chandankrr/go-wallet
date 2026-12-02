@@ -16,7 +16,7 @@ import (
 )
 
 // The generated models double as our domain types for now. The aliases mean
-// callers only ever import package wallet, never walletdb
+// callers only ever import package wallet, never walletdb.
 type (
 	Account        = walletdb.Account
 	AccountBalance = walletdb.AccountBalance
@@ -34,9 +34,9 @@ const (
 	KindSystem = walletdb.AccountKindSystem
 )
 
-// ErrAccountNotFound is returned when an account does not exists. It wraps
-// apperr.ErrNotFound, so the http layer answers with a 404.
-var ErrAccountNotFound = fmt.Errorf("account: %w", apperr.ErrNotFound)
+// ErrAccountNotFound is returned when an account does not exist. It wraps
+// apperr.ErrNotFound, so the HTTP layer answers with a 404.
+var ErrAccountNotFound = fmt.Errorf("account %w", apperr.ErrNotFound)
 
 // ErrAccountExists is returned when an account would break a uniqueness rule:
 // one wallet per owner and currency, one system account per name and currency.
@@ -47,14 +47,21 @@ var ErrAccountExists = fmt.Errorf("%w: account already exists", apperr.ErrConfli
 type Store struct {
 	pool *pgxpool.Pool
 	q    *walletdb.Queries
+	tx   pgx.Tx // set by WithTx
 }
 
-// NewStore returns a Store the runs its queries on pool.
+// NewStore returns a Store that runs its queries on pool.
 func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool, q: walletdb.New(pool)}
 }
 
-// CreateAccount opens a new account. OwnerID is nil for system account.
+// WithTx returns a Store that runs everything inside tx, a transaction that
+// belongs to the caller: the caller commits it, and retries it.
+func (s *Store) WithTx(tx pgx.Tx) *Store {
+	return &Store{pool: s.pool, q: s.q.WithTx(tx), tx: tx}
+}
+
+// CreateAccount opens a new account. OwnerID is nil for system accounts.
 func (s *Store) CreateAccount(ctx context.Context, a NewAccount) (Account, error) {
 	acc, err := s.q.CreateAccount(ctx, a)
 	if isUniqueViolation(err) {
@@ -73,7 +80,7 @@ func (s *Store) Account(ctx context.Context, id uuid.UUID) (Account, error) {
 		return Account{}, ErrAccountNotFound
 	}
 	if err != nil {
-		return Account{}, fmt.Errorf("get account: %w", err)
+		return Account{}, fmt.Errorf("get account %s: %w", id, err)
 	}
 	return acc, nil
 }
@@ -92,7 +99,7 @@ func (s *Store) SystemAccount(ctx context.Context, name, currency string) (Accou
 }
 
 // Balance returns an account's balance, derived from its entries by the
-// account_balances view. Amount are minor units of the account's currency.
+// account_balances view. Amounts are minor units of the account's currency.
 func (s *Store) Balance(ctx context.Context, id uuid.UUID) (AccountBalance, error) {
 	b, err := s.q.GetAccountBalance(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -9,11 +9,12 @@ import (
 	"github.com/chandankrr/go-wallet/internal/wallet"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// newStore connects to the database in WALLET_TEST_DATABASE_URL. Without it the
+// newPool connects to the database in WALLET_TEST_DATABASE_URL. Without it the
 // test is skipped, so go test ./... still passes on a machine without Docker.
-func newStore(t *testing.T) *wallet.Store {
+func newPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("WALLET_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -24,7 +25,13 @@ func newStore(t *testing.T) *wallet.Store {
 		t.Fatalf("connect: %v", err)
 	}
 	t.Cleanup(pool.Close)
-	return wallet.NewStore(pool)
+	return pool
+}
+
+// newStore returns a Store on the test database.
+func newStore(t *testing.T) *wallet.Store {
+	t.Helper()
+	return wallet.NewStore(newPool(t))
 }
 
 // newAccount opens a USD wallet for a new owner, so every test has its own data.
@@ -87,7 +94,7 @@ func TestPostTransaction(t *testing.T) {
 	}
 }
 
-func TestPostTransactionRejectUnbalanced(t *testing.T) {
+func TestPostTransactionRejectsUnbalanced(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)
 	alice := newAccount(t, s, "alice", wallet.Credit)
@@ -104,16 +111,16 @@ func TestPostTransactionRejectUnbalanced(t *testing.T) {
 
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
-		t.Fatalf("got error %v, want a check_violation (23514) from postgres", err)
+		t.Fatalf("got error %v, want a check_violation (23514) from Postgres", err)
 	}
-	t.Logf("rejected by postgres: %s", pgErr.Message)
+	t.Logf("rejected by Postgres: %s", pgErr.Message)
 
 	// Atomic: the entries inserted before the failed commit were rolled back too.
 	if got := balance(t, s, alice); got != 0 {
-		t.Errorf("alice balance = %d, want = 0", got)
+		t.Errorf("alice balance = %d, want 0", got)
 	}
 	if got := balance(t, s, bob); got != 0 {
-		t.Errorf("bob balance = %d, want = 0", got)
+		t.Errorf("bob balance = %d, want 0", got)
 	}
 }
 

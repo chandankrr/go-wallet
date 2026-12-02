@@ -30,10 +30,15 @@ type Transaction struct {
 	Entries []Entry `json:"entries"`
 }
 
-// inTx runs fn inside a database transaction, handling it queries bound to that
+// inTx runs fn inside a database transaction, handing it queries bound to that
 // transaction. It commits when fn returns nil, and rolls back otherwise. If the
-// transaction collides with another, all of it runs again, fn included.
+// transaction collides with another one, all of it runs again, fn included.
+// A Store from WithTx is already inside its caller's transaction: fn just
+// joins it.
 func (s *Store) inTx(ctx context.Context, fn func(q *walletdb.Queries) error) error {
+	if s.tx != nil {
+		return fn(s.q)
+	}
 	return postgres.Retry(ctx, func() error {
 		return s.tryTx(ctx, fn)
 	})
@@ -41,15 +46,15 @@ func (s *Store) inTx(ctx context.Context, fn func(q *walletdb.Queries) error) er
 
 // tryTx makes one attempt at running fn inside a database transaction.
 func (s *Store) tryTx(ctx context.Context, fn func(q *walletdb.Queries) error) error {
-	// Our rows locks rely on READ COMMITTED: every statement sees all the work
-	// commited before it started, even work we just waited for. Ask for it,
+	// Our row locks rely on READ COMMITTED: every statement sees all the work
+	// committed before it started, even work we just waited for. Ask for it,
 	// so a different default on the server can't quietly break that.
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
 	// Rollback is a no-op once the transaction has committed, so deferring it
-	// cover every early return, and even a panic, in one line.
+	// covers every early return, and even a panic, in one line.
 	defer tx.Rollback(ctx)
 
 	if err := fn(s.q.WithTx(tx)); err != nil {
@@ -64,7 +69,7 @@ func (s *Store) tryTx(ctx context.Context, fn func(q *walletdb.Queries) error) e
 
 // PostTransaction records a transaction and all of its entries atomically:
 // either every entry is stored, or none are. Postgres rejects the whole thing
-// at commit if its debit and credit don't balanced.
+// at commit if its debits and credits don't balance.
 func (s *Store) PostTransaction(ctx context.Context, nt NewTransaction) (Transaction, error) {
 	var posted Transaction
 	err := s.inTx(ctx, func(q *walletdb.Queries) error {
