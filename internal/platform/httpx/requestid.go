@@ -4,13 +4,13 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"uuid"
 
 	"github.com/chandankrr/go-wallet/internal/platform/logging"
-	"github.com/google/uuid"
 )
 
 // RequestIDHeader carries a request's ID between services, and back to clients.
-const RequestIDHeader = "x-Request-ID"
+const RequestIDHeader = "X-Request-ID"
 
 type requestIDKey struct{}
 
@@ -20,15 +20,21 @@ type requestIDKey struct{}
 // the client in the response header.
 func RequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id := r.Header.Get(RequestIDHeader)
-		if !validRequestID(id) {
-			id = uuid.New().String()
-		}
-		ctx := context.WithValue(r.Context(), requestIDKey{}, id)
-		ctx = logging.With(ctx, slog.String("request_id", id))
+		ctx, id := WithRequestID(r.Context(), r.Header.Get(RequestIDHeader))
 		w.Header().Set(RequestIDHeader, id)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// WithRequestID returns a copy of ctx that carries a request ID, and the ID:
+// id if it's valid, or a new one. Other transports, like gRPC, use it to, soo
+// a request keeps its ID wherever it goes.
+func WithRequestID(ctx context.Context, id string) (context.Context, string) {
+	if !validRequestID(id) {
+		id = uuid.New().String()
+	}
+	ctx = context.WithValue(ctx, requestIDKey{}, id)
+	return logging.With(ctx, slog.String("request_id", id)), id
 }
 
 // RequestIDFrom returns the ID of the request that ctx belong to, or "".
