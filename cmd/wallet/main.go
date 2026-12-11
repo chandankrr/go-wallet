@@ -38,14 +38,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, "wallet:", err)
 		os.Exit(2)
 	}
-
 	logger := logging.New(os.Stdout, logging.Options{
 		Service: "wallet",
 		Version: version,
 		Level:   cfg.LogLevel,
 		Format:  cfg.LogFormat,
 	})
-	// Code that logs through the slog package functions get our logger too.
+	// Code that logs through the slog package functions gets our logger too.
 	slog.SetDefault(logger)
 	logger.Info("starting", "env", cfg.Env, "log_level", cfg.LogLevel.String())
 
@@ -54,9 +53,9 @@ func main() {
 		logger.Error("connect to postgres", "err", err)
 		os.Exit(1)
 	}
-	logger.Info("connected to postges", "max_conns", pool.Config().MaxConns)
+	logger.Info("connected to postgres", "max_conns", pool.Config().MaxConns)
 
-	// Redis is only a cache in front of postgres. If it's down, we start
+	// Redis is only a cache in front of Postgres. If it's down, we start
 	// anyway, without the cache, and use it as soon as it's back.
 	rdb, err := redis.NewClient(cfg.RedisURL)
 	if err != nil {
@@ -90,13 +89,17 @@ func main() {
 			httpx.WriteJSON(w, r, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
 			return
 		}
-		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ok"})
+		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ready"})
 	})
 
-	// The wallet API, and a JSON 404 for everything else.
+	// The wallet API, where every route needs an access token, and a JSON 404
+	// for everything else.
 	svc := wallet.NewService(wallet.NewStore(pool))
 	keys := idempotency.NewStore(pool, rdb)
-	wallet.NewHandler(svc, keys).Register(mux)
+	api := http.NewServeMux()
+	wallet.NewHandler(svc, keys).Register(api)
+	api.HandleFunc("/", httpx.NotFound)
+	mux.Handle("/v1/", verifier.Require(api))
 	mux.HandleFunc("/", httpx.NotFound)
 
 	// The same service, over gRPC, for our other services. Every RPC needs an
@@ -113,7 +116,7 @@ func main() {
 	}
 
 	srv := &http.Server{
-		Addr: cfg.HttpAddr,
+		Addr: cfg.HTTPAddr,
 		Handler: httpx.Chain(mux,
 			httpx.RequestID,
 			httpx.AccessLog(logger),
@@ -126,7 +129,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Forget expired idempotency keys, once a hour.
+	// Forget expired idempotency keys, once an hour.
 	go keys.Cleanup(ctx, time.Hour)
 
 	go func() {

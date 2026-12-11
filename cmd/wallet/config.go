@@ -10,8 +10,8 @@ import (
 
 // Config is everything the wallet service reads from its environment.
 type Config struct {
-	Env             string // developement or production
-	HttpAddr        string
+	Env             string // development or production
+	HTTPAddr        string
 	GRPCAddr        string
 	ShutdownTimeout time.Duration
 	LogLevel        slog.Level
@@ -23,11 +23,11 @@ type Config struct {
 }
 
 // loadConfig reads the configuration. Everything has a sensible default except
-// secrets, and every missing or invalid variable is reported once.
+// secrets, and every missing or invalid variable is reported at once.
 func loadConfig(env *config.Env) (Config, error) {
 	c := Config{
 		Env:             env.OneOf("APP_ENV", "development", "development", "production"),
-		HttpAddr:        env.String("WALLET_HTTP_ADDR", ":8081"),
+		HTTPAddr:        env.String("WALLET_HTTP_ADDR", ":8081"),
 		GRPCAddr:        env.String("WALLET_GRPC_ADDR", ":9081"),
 		ShutdownTimeout: env.Duration("WALLET_SHUTDOWN_TIMEOUT", 10*time.Second),
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelInfo, logging.ParseLevel),
@@ -37,7 +37,7 @@ func loadConfig(env *config.Env) (Config, error) {
 		PublicKeyFile:   env.Required("WALLET_AUTH_PUBLIC_KEY_FILE"),
 	}
 
-	// Text logs for humans in development, JSON for log collectors in production
+	// Text logs for humans in development, JSON for log collectors in production.
 	format := "text"
 	if c.Env == "production" {
 		format = "json"

@@ -54,6 +54,11 @@ run-auth:
 	@AUTH_DATABASE_URL="postgres://go-wallet:go-wallet@localhost:5432/auth?sslmode=disable" \
 		AUTH_PRIVATE_KEY_FILE=secrets/auth_ed25519.pem ./bin/auth
 
+# The public API on port 8080, in front of the other two.
+run-gateway:
+	@go build -ldflags "-X main.version=$(VERSION)" -o bin/gateway ./cmd/gateway
+	@GATEWAY_AUTH_PUBLIC_KEY_FILE=secrets/auth_ed25519.pub.pem ./bin/gateway
+
 # A new Ed25519 key pair for signing access tokens, readable only by you. The
 # auth service gets the private key, every other service the public one.
 keys:
